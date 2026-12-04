@@ -210,15 +210,17 @@ if [ -n "$stdin_seven_pct" ]; then
 fi
 
 # ── Fallback: API call (cached) ────────────────────────
-cache_file="/tmp/claude/statusline-usage-cache.json"
-attempt_file="/tmp/claude/statusline-usage-attempt"
+account_id=$(jq -r '.oauthAccount.accountUuid // "default"' "$HOME/.claude.json" 2>/dev/null)
+[ -z "$account_id" ] && account_id="default"
+cache_file="/tmp/claude/statusline-usage-cache-${account_id}.json"
+attempt_file="/tmp/claude/statusline-usage-attempt-${account_id}"
 cache_max_age=60
 mkdir -p /tmp/claude
 
 usage_data=""
 extra_enabled="false"
 
-if ! $has_stdin_rates; then
+if true; then
     needs_refresh=true
 
     if [ -f "$attempt_file" ]; then
@@ -265,7 +267,7 @@ if ! $has_stdin_rates; then
                 -H "anthropic-beta: oauth-2025-04-20" \
                 -H "User-Agent: claude-code/2.1.34" \
                 "https://api.anthropic.com/api/oauth/usage" 2>/dev/null)
-            if [ -n "$response" ] && echo "$response" | jq -e '.five_hour' >/dev/null 2>&1; then
+            if [ -n "$response" ] && echo "$response" | jq -e 'has("five_hour") or has("seven_day")' >/dev/null 2>&1; then
                 usage_data="$response"
                 echo "$response" > "$cache_file"
             fi
@@ -275,22 +277,16 @@ if ! $has_stdin_rates; then
         fi
     fi
 
-    if [ -n "$usage_data" ] && echo "$usage_data" | jq -e . >/dev/null 2>&1; then
+    if ! $has_stdin_rates && [ -n "$usage_data" ] && echo "$usage_data" | jq -e . >/dev/null 2>&1; then
         five_hour_pct=$(echo "$usage_data" | jq -r '.five_hour.utilization // 0' | awk '{printf "%.0f", $1}')
         five_hour_reset_iso=$(echo "$usage_data" | jq -r '.five_hour.resets_at // empty')
         five_hour_reset_epoch=$(iso_to_epoch "$five_hour_reset_iso")
         seven_day_pct=$(echo "$usage_data" | jq -r '.seven_day.utilization // 0' | awk '{printf "%.0f", $1}')
         seven_day_reset_iso=$(echo "$usage_data" | jq -r '.seven_day.resets_at // empty')
         seven_day_reset_epoch=$(iso_to_epoch "$seven_day_reset_iso")
-
-        extra_enabled=$(echo "$usage_data" | jq -r '.extra_usage.is_enabled // false')
     fi
-else
-    if [ -f "$cache_file" ]; then
-        usage_data=$(cat "$cache_file" 2>/dev/null)
-        if [ -n "$usage_data" ] && echo "$usage_data" | jq -e . >/dev/null 2>&1; then
-            extra_enabled=$(echo "$usage_data" | jq -r '.extra_usage.is_enabled // false')
-        fi
+    if [ -n "$usage_data" ] && echo "$usage_data" | jq -e . >/dev/null 2>&1; then
+        extra_enabled=$(echo "$usage_data" | jq -r '.extra_usage.is_enabled // false')
     fi
 fi
 
